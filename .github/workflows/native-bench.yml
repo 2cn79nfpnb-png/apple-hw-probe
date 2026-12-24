@@ -1,0 +1,51 @@
+name: native-arm-bench
+on:
+  workflow_dispatch:
+jobs:
+  linux-arm:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Info
+        run: lscpu | head -20; nproc; uname -a
+      - name: Build & run
+        run: |
+          cat > bench.c <<'C'
+          #include <stdio.h>
+          #include <time.h>
+          #include <stdint.h>
+          static double now(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return t.tv_sec + t.tv_nsec/1e9; }
+          int main(void){
+            uint64_t x1=0,x2=0,x3=0,x4=0;
+            for(uint64_t i=0;i<1000000ULL;i++){ x1+=1; x2+=3; x3^=x1; x4+=x2; x1+=x3>>1; }
+            double a=now();
+            for(uint64_t i=0;i<200000000ULL;i++){ x1+=1; x2+=3; x3^=x1; x4+=x2; x1+=x3>>1; }
+            double b=now();
+            printf("NATIVE_BENCH %.3f s sink=%llu\n", b-a, (unsigned long long)(x1^x2^x3^x4));
+          }
+          C
+          gcc -O2 -o bench bench.c && for i in 1 2 3; do ./bench; done
+  macos-arm:
+    runs-on: macos-15-arm64
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Info
+        run: sysctl -n machdep.cpu.brand_string hw.model hw.ncpu; sw_vers
+      - name: Build & run
+        run: |
+          cat > bench.c <<'C'
+          #include <stdio.h>
+          #include <time.h>
+          #include <stdint.h>
+          static double now(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return t.tv_sec + t.tv_nsec/1e9; }
+          int main(void){
+            uint64_t x1=0,x2=0,x3=0,x4=0;
+            for(uint64_t i=0;i<1000000ULL;i++){ x1+=1; x2+=3; x3^=x1; x4+=x2; x1+=x3>>1; }
+            double a=now();
+            for(uint64_t i=0;i<200000000ULL;i++){ x1+=1; x2+=3; x3^=x1; x4+=x2; x1+=x3>>1; }
+            double b=now();
+            printf("NATIVE_BENCH %.3f s sink=%llu\n", b-a, (unsigned long long)(x1^x2^x3^x4));
+          }
+          C
+          clang -O2 -o bench bench.c && for i in 1 2 3; do ./bench; done
