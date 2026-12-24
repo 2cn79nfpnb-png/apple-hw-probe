@@ -1,0 +1,74 @@
+name: apple-hw-probe
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Hardware and OS
+        run: |
+          sw_vers
+          uname -a
+          sysctl -n machdep.cpu.brand_string hw.model hw.ncpu hw.memsize
+      - name: Feature flags (hw.optional)
+        run: |
+          sysctl -a 2>/dev/null | grep -E '^(hw\.optional|hw\.features|machdep\.cpu)' | sort | tee flags.txt
+          echo "---- count ----"
+          wc -l flags.txt
+      - name: Compile-time ARM feature macros
+        run: |
+          cat > feat.c <<'C'
+          #include <stdio.h>
+          #include <sys/sysctl.h>
+          #include <string.h>
+          int main(void){
+            int v=0; size_t l=sizeof v;
+            const char *keys[] = {
+              "hw.optional.arm.FEAT_FlagM","hw.optional.arm.FEAT_FlagM2","hw.optional.arm.FEAT_FHM",
+              "hw.optional.arm.FEAT_DotProd","hw.optional.arm.FEAT_SHA3","hw.optional.arm.FEAT_RDM",
+              "hw.optional.arm.FEAT_LSE","hw.optional.arm.FEAT_LSE2","hw.optional.arm.FEAT_SHA256",
+              "hw.optional.arm.FEAT_SHA512","hw.optional.arm.FEAT_SHA1","hw.optional.arm.FEAT_AES",
+              "hw.optional.arm.FEAT_PMULL","hw.optional.arm.FEAT_SPECRES","hw.optional.arm.FEAT_SB",
+              "hw.optional.arm.FEAT_FRINTTS","hw.optional.arm.FEAT_PAuth","hw.optional.arm.FEAT_PAuth2",
+              "hw.optional.arm.FEAT_FPAC","hw.optional.arm.FEAT_FPACCOMBINE","hw.optional.arm.FEAT_BF16",
+              "hw.optional.arm.FEAT_I8MM","hw.optional.arm.FEAT_EBF16","hw.optional.arm.FEAT_JSCVT",
+              "hw.optional.arm.FEAT_SME","hw.optional.arm.FEAT_SME2","hw.optional.arm.FEAT_SME_F16F16",
+              "hw.optional.arm.FEAT_SME_F64F64","hw.optional.arm.FEAT_SME_I16I64","hw.optional.arm.FEAT_SME_F64F32",
+              "hw.optional.arm.FEAT_SME2p1","hw.optional.arm.FEAT_SME_BI32I32","hw.optional.arm.FEAT_SVE",
+              "hw.optional.arm.FEAT_SVE2","hw.optional.arm.FEAT_SVE2p1","hw.optional.arm.FEAT_SVE_AES",
+              "hw.optional.arm.FEAT_SVE_BitPerm","hw.optional.arm.FEAT_CSV2","hw.optional.arm.FEAT_CSV2_2",
+              "hw.optional.arm.FEAT_CSV3","hw.optional.arm.FEAT_HCX","hw.optional.arm.FEAT_WFxT",
+              "hw.optional.arm.FEAT_SSBS","hw.optional.arm.FEAT_SSBS2","hw.optional.arm.FEAT_MTE",
+              "hw.optional.arm.FEAT_MTE2","hw.optional.arm.FEAT_MTE3","hw.optional.arm.FEAT_ECV",
+              "hw.optional.arm.FEAT_FGT","hw.optional.arm.FEAT_AFP","hw.optional.arm.FEAT_RPRES",
+              "hw.optional.arm.FEAT_TME","hw.optional.arm.FEAT_BTI","hw.optional.arm.FEAT_PAN",
+              "hw.optional.arm.FEAT_DPB","hw.optional.arm.FEAT_DPB2","hw.optional.arm.FEAT_LRCPC",
+              "hw.optional.arm.FEAT_LRCPC2","hw.optional.arm.FEAT_LRCXT","hw.optional.arm.FEAT_LSE2_2",
+              "hw.optional.arm.FEAT_XS","hw.optional.arm.FEAT_CMOW","hw.optional.arm.FEAT_MOPS",
+              "hw.optional.arm.FEAT_GCS","hw.optional.arm.FEAT_ATS1A","hw.optional.arm.FEAT_RAS",
+              "hw.optional.arm.FEAT_RASv1p1","hw.optional.arm.FEAT_DIT","hw.optional.armv8_1_atomics",
+              "hw.optional.armv8_2_fhm","hw.optional.armv8_crc32","hw.optional.neon","hw.optional.neon_fp16",
+              "hw.optional.armv8_1_crc32","hw.optional.arm64","hw.optional.arm.FEAT_AMUv1",
+              "hw.optional.arm.FEAT_AMUv1p1","hw.optional.arm.FEAT_MPAM","hw.optional.arm.FEAT_GICv3",
+              "hw.optional.arm.FEAT_GICv4","hw.optional.arm.FEAT_GICv4p1","hw.optional.arm.FEAT_RME",
+              "hw.optional.arm.FEAT_RNDR","hw.optional.arm.FEAT_RNG","hw.optional.arm.FEAT_ST",
+              "hw.optional.arm.FEAT_VHE","hw.optional.arm.FEAT_VMID16","hw.optional.arm.FEAT_NV",
+              "hw.optional.arm.FEAT_NV2","hw.optional.arm.FEAT_SEL2","hw.optional.arm.FEAT_TLBIRANGE",
+              "hw.optional.arm.FEAT_TLBIRANGE2","hw.optional.arm.FEAT_TTST","hw.optional.arm.FEAT_ASID2",
+              NULL };
+            for (int i=0; keys[i]; i++) {
+              l=sizeof v; v=0;
+              if (sysctlbyname(keys[i], &v, &l, NULL, 0)==0) printf("%-42s = %d\n", keys[i], v);
+            }
+            return 0;
+          }
+          C
+          clang -O2 -o feat feat.c && ./feat
+      - name: Compiler predefined macros
+        run: clang -dM -E -x c /dev/null | grep -E '__ARM_FEATURE|__ARM_ARCH' | sort
+      - name: Cache hierarchy
+        run: sysctl -n hw.l1icachesize hw.l1dcachesize hw.l2cachesize hw.cachesize hw.cpufrequency hw.tbfrequency 2>/dev/null; true
