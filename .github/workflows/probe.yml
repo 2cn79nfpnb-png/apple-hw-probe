@@ -6,7 +6,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15]
+        os: [macos-15, macos-15-arm64, macos-26, macos-26-arm64, macos-14-arm64]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Hardware and OS
