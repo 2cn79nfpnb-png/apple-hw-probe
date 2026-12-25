@@ -3,6 +3,13 @@
 #ifndef GPU_TCG_DECODE_REF_H
 #define GPU_TCG_DECODE_REF_H
 #include <stdint.h>
+#ifndef GPU_HD
+#ifdef __CUDACC__
+#define GPU_HD __host__ __device__
+#else
+#define GPU_HD
+#endif
+#endif
 
 enum {
     C_UNKNOWN = 0, C_ALU_IMM, C_ALU_REG, C_LOGIC_IMM, C_LOGIC_REG,
@@ -20,12 +27,12 @@ enum {
 #define DF_S     64u
 #define DF_REG   128u /* rm operand / register form */
 
-static inline uint32_t gpu_regs(uint32_t rd, uint32_t rn, uint32_t rm, uint32_t rt)
+GPU_HD static inline uint32_t gpu_regs(uint32_t rd, uint32_t rn, uint32_t rm, uint32_t rt)
 {
     return (rd & 0xffu) | ((rn & 0xffu) << 8) | ((rm & 0xffu) << 16) | ((rt & 0xffu) << 24);
 }
 
-static inline int32_t gpu_sext(uint32_t v, int bits)
+GPU_HD static inline int32_t gpu_sext(uint32_t v, int bits)
 {
     uint32_t m = 1u << (bits - 1);
     v &= (bits == 32) ? 0xffffffffu : ((1u << bits) - 1u);
@@ -39,7 +46,7 @@ typedef struct {
     uint32_t regs;  /* rd | rn<<8 | rm<<16 | rt<<24, 255 = absent */
 } GpuDec;
 
-static inline GpuDec decode_one(uint32_t insn)
+GPU_HD static inline GpuDec decode_one(uint32_t insn)
 {
     GpuDec d;
     uint32_t rd = 255, rn = 255, rm = 255, rt = 255;
