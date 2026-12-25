@@ -111,7 +111,8 @@ jobs:
       - name: Fetch QEMU + 0001
         shell: msys2 {0}
         run: |
-          curl -fsSL https://download.qemu.org/qemu-11.0.0.tar.xz -o qemu.tar.xz && tar xJf qemu.tar.xz
+          curl -fsSL https://download.qemu.org/qemu-11.0.0.tar.xz -o qemu.tar.xz
+          tar xJf qemu.tar.xz --exclude='qemu-11.0.0/roms' --exclude='qemu-11.0.0/tests' --exclude='qemu-11.0.0/rust' --exclude='qemu-11.0.0/subprojects/libvduse' --exclude='qemu-11.0.0/subprojects/libvhost-user'
           cd qemu-11.0.0
           git apply ../patches/0001-target-arm-tcg-add-Apple-M-series-CPU-models.patch
           echo OK_0001
