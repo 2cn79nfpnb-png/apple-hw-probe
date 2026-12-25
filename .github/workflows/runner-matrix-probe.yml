@@ -1,0 +1,19 @@
+name: runner-matrix-probe
+on: workflow_dispatch
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        os: [macos-13, macos-14, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Host + HVF
+        run: |
+          sw_vers; uname -m; uname -a
+          sysctl -n machdep.cpu.brand_string hw.model hw.ncpu hw.memsize 2>/dev/null || true
+          echo "kern.hv_support=$(sysctl -n kern.hv_support 2>/dev/null || echo N/A)"
+          echo "hv_vmm_present=$(sysctl -n kern.hv_vmm_present 2>/dev/null || echo N/A)"
+          sysctl -a 2>/dev/null | grep -i -E "hv_|virtual" | head -10 || true
