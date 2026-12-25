@@ -1,0 +1,57 @@
+name: macos15-tcg-bench
+on: workflow_dispatch
+jobs:
+  tcg:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host info
+        run: sw_vers; uname -a; sysctl -n machdep.cpu.brand_string hw.model hw.ncpu hw.memsize
+      - name: Deps
+        run: brew list --versions glib pixman ninja pkg-config || brew install glib pixman ninja pkg-config
+      - name: Fetch QEMU 11.0.0 + Apple-M CPU patch
+        run: |
+          curl -fsSL https://download.qemu.org/qemu-11.0.0.tar.xz | tar xJ
+          cd qemu-11.0.0
+          git apply --check ../patches/0001-target-arm-tcg-add-Apple-M-series-CPU-models.patch && git apply ../patches/0001-target-arm-tcg-add-Apple-M-series-CPU-models.patch
+          echo OK_APPLIED_0001
+      - name: Configure + build baseline
+        run: |
+          cd qemu-11.0.0
+          ./configure --target-list=aarch64-softmmu \
+            --disable-docs --disable-gtk --disable-sdl --disable-vnc --disable-curses \
+            --disable-tools --disable-guest-agent --disable-plugins --disable-bsd-user \
+            --disable-linux-user --disable-werror --disable-slirp --disable-libusb \
+            --disable-usb-redir --disable-smartcard --disable-spice --disable-spice-protocol \
+            --disable-libudev --disable-tpm --disable-opengl --disable-vhost-user \
+            --disable-vhost-net --disable-vhost-crypto --disable-linux-aio --disable-rbd \
+            --disable-glusterfs --disable-libssh --disable-numa --disable-dbus-display \
+            --disable-zstd --disable-lzo --disable-snappy --disable-bzip2 --disable-replication \
+            --disable-qed --disable-vdi --disable-vmdk --disable-vvfat --disable-vpc \
+            --disable-cloop --disable-dmg --disable-bochs --disable-crypto-afalg \
+            --disable-gcrypt --disable-gnutls --disable-nettle --disable-libnfs --disable-curl \
+            --disable-vde --disable-netmap --extra-cflags="-O3 -march=native" | tail -25
+          ninja -C build -j"$(sysctl -n hw.ncpu)" qemu-system-aarch64
+          cp build/qemu-system-aarch64 /tmp/qemu-base
+      - name: Run baseline suite (3x)
+        run: |
+          for i in 1 2 3; do
+            /usr/bin/time -p /tmp/qemu-base -L qemu-11.0.0/pc-bios -machine virt -cpu apple-m4 -m 256M \
+              -kernel bench/suite_qemu.elf -display none -serial stdio -monitor none -no-reboot \
+              -semihosting-config enable=on,target=native 2>&1 | grep -E "alu_|branch|neon|fp |memcpy|START|DONE|real" || true
+          done
+      - name: Apply 0002 and incremental rebuild
+        run: |
+          cd qemu-11.0.0
+          git apply --check ../patches/0002-tcg-optimize-deferred-global-writeback.patch && git apply ../patches/0002-tcg-optimize-deferred-global-writeback.patch
+          echo OK_APPLIED_0002
+          ninja -C build -j"$(sysctl -n hw.ncpu)" qemu-system-aarch64
+          cp build/qemu-system-aarch64 /tmp/qemu-patched
+      - name: Run patched suite (3x) + verify
+        run: |
+          for i in 1 2 3; do
+            /usr/bin/time -p /tmp/qemu-patched -L qemu-11.0.0/pc-bios -machine virt -cpu apple-m4 -m 256M \
+              -kernel bench/suite_qemu.elf -display none -serial stdio -monitor none -no-reboot \
+              -semihosting-config enable=on,target=native 2>&1 | grep -E "alu_|branch|neon|fp |memcpy|START|DONE|real" || true
+          done

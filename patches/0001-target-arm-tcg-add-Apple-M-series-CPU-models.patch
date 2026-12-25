@@ -1,0 +1,228 @@
+--- a/target/arm/tcg/cpu64.c
++++ b/target/arm/tcg/cpu64.c
+@@ -1156,6 +1156,191 @@
+ }
+ 
+ /*
++ * Apple M-series ("Apple Silicon") CPU models.
++ *
++ * Register values follow the Apple SoC identification tables reconstructed
++ * by the Stela project (stambha: stela-engine machine/identification.rs,
++ * stela-contracts caches.rs and stela-soc-data), i.e. what macOS/XNU reads
++ * from a real machine.  MIDR uses Apple's implementer code 0x61; chip and
++ * cluster part numbers are the T-series part numbers (E core then P core).
++ *
++ * The advertised feature set is the intersection of what Apple reports and
++ * what TCG can actually execute.  Deviations from a real core:
++ *
++ *  - ID_AA64PFR0.{AMU,MPAM} are 0: TCG has no activity monitors or MPAM.
++ *    (Apple reports AMU=1 on M1, AMU=2 on M2 and later, MPAM=1.)
++ *  - EL3 is absent (Apple also reports EL3=0).  EL2 is reported only if the
++ *    machine leaves it enabled: for "-machine virt" that means passing
++ *    virtualization=on.
++ *  - ID_AA64PFR0.GIC is filled in by the GICv3 model at read time whenever
++ *    the machine wires up a GICv3, so it reads 1 there although Apple
++ *    reports 0 (Apple systems use their own interrupt controller).
++ *  - PAuth is implemented at the level in ISAR1.APA/ISAR2.APA3 (FEAT_PAuth
++ *    on M1, +FEAT_FPAC on M2..M4).  arm_cpu_pauth_finalize() normally
++ *    rewrites the fields to the IMPDEF encoding (API/GPI); the model asks
++ *    for the architected QARMA5 layout (APA/GPA) to match Apple.
++ *  - M4 has SME2 without SVE, like the real core.
++ */
++
++typedef struct AppleMCPUInfo {
++    const char *dtb_compatible;
++    uint32_t midr;
++    bool pcore;
++    bool has_sme;
++    uint64_t pfr1;
++    uint64_t isar1;
++    uint64_t isar2;
++    uint64_t mmfr0;
++    uint64_t mmfr1;
++    uint64_t zfr0;
++    uint64_t smfr0;
++} AppleMCPUInfo;
++
++/* Identification common to every M1..M4 core, after TCG clamping. */
++#define APPLE_M_PFR0  0x1201000020110111ull /* EL0/EL1/EL2 AArch64-only, FP, AdvSIMD, RAS, DIT, CSV2=2, CSV3 */
++#define APPLE_M_ISAR0 0x0221100110212120ull /* AES, SHA1, SHA2, CRC32, LSE, RDM, SHA3, DP, FHM, TS, TLBIRANGE */
++#define APPLE_M_MMFR2 0x1201011102000011ull
++#define APPLE_M_MMFR4 0x000000000e000000ull /* E2H0: HCR_EL2.E2H is RES0 */
++#define APPLE_M_DFR0  0x000000f010305009ull /* PMUVER=0, Debugv8p2, 6 BRPs, 4 WRPs */
++
++#define APPLE_M_PROFILE(_pcore, _has_sme, _midr, _dtb, _pfr1, _isar1, _isar2, _mmfr0, _mmfr1, _zfr0, _smfr0) \
++    {                                                                                                      \
++        .dtb_compatible = _dtb, .midr = _midr, .pcore = _pcore, .has_sme = _has_sme,                       \
++        .pfr1 = _pfr1, .isar1 = _isar1, .isar2 = _isar2, .mmfr0 = _mmfr0, .mmfr1 = _mmfr1,                 \
++        .zfr0 = _zfr0, .smfr0 = _smfr0,                                                                    \
++    }
++
++static const AppleMCPUInfo apple_m1_p_info = APPLE_M_PROFILE(
++    true, false, 0x611f0230, "apple,firestorm",
++    0x0000000000000021ull, 0x0000011101211012ull, 0ull,
++    0x000002120f100005ull, 0x0000000010211100ull, 0ull, 0ull);
++static const AppleMCPUInfo apple_m1_e_info = APPLE_M_PROFILE(
++    false, false, 0x611f0220, "apple,icestorm",
++    0x0000000000000021ull, 0x0000011101211012ull, 0ull,
++    0x000002120f100005ull, 0x0000000010211100ull, 0ull, 0ull);
++
++static const AppleMCPUInfo apple_m2_p_info = APPLE_M_PROFILE(
++    true, false, 0x611f0330, "apple,avalanche",
++    0x0000000000000021ull, 0x0010111101211042ull, 0ull,
++    0x110002120f100005ull, 0x0000000010211100ull, 0ull, 0ull);
++static const AppleMCPUInfo apple_m2_e_info = APPLE_M_PROFILE(
++    false, false, 0x611f0320, "apple,blizzard",
++    0x0000000000000021ull, 0x0010111101211042ull, 0ull,
++    0x110002120f100005ull, 0x0000000010211100ull, 0ull, 0ull);
++
++static const AppleMCPUInfo apple_m3_p_info = APPLE_M_PROFILE(
++    true, false, 0x611f0430, "apple,everest",
++    0x0000000000000021ull, 0x0010111101211042ull, 0ull,
++    0x110002120f100005ull, 0x0000010010211100ull, 0ull, 0ull);
++static const AppleMCPUInfo apple_m3_e_info = APPLE_M_PROFILE(
++    false, false, 0x611f0420, "apple,sawtooth",
++    0x0000000000000021ull, 0x0010111101211042ull, 0ull,
++    0x110002120f100005ull, 0x0000010010211100ull, 0ull, 0ull);
++
++/* M4: SME2 without SVE (ZFR0 only carries the SME-relevant BF16/I8MM). */
++static const AppleMCPUInfo apple_m4_p_info = APPLE_M_PROFILE(
++    true, true, 0x611f0530, "apple,everest",
++    0x0000000002000001ull, 0x0110111101211042ull, 0x0000000000000002ull,
++    0x110002120f100005ull, 0x0000010010211100ull,
++    0x0000100000100000ull, 0x01f150ff00000000ull);
++static const AppleMCPUInfo apple_m4_e_info = APPLE_M_PROFILE(
++    false, true, 0x611f0520, "apple,sawtooth",
++    0x0000000002000001ull, 0x0110111101211042ull, 0x0000000000000002ull,
++    0x110002120f100005ull, 0x0000010010211100ull,
++    0x0000100000100000ull, 0x01f150ff00000000ull);
++
++static void apple_m_initfn(Object *obj, const AppleMCPUInfo *info)
++{
++    ARMCPU *cpu = ARM_CPU(obj);
++    ARMISARegisters *isar = &cpu->isar;
++
++    cpu->dtb_compatible = info->dtb_compatible;
++    cpu->midr = info->midr;
++    cpu->revidr = 0;
++
++    set_feature(&cpu->env, ARM_FEATURE_V8);
++    set_feature(&cpu->env, ARM_FEATURE_NEON);
++    set_feature(&cpu->env, ARM_FEATURE_GENERIC_TIMER);
++    set_feature(&cpu->env, ARM_FEATURE_AARCH64);
++    set_feature(&cpu->env, ARM_FEATURE_EL2);
++    /*
++     * No ARM_FEATURE_EL3 and no ARM_FEATURE_PMU: Apple cores report EL3=0
++     * and PMUVER=0, and the "has_el3"/"pmu" properties must not exist.
++     */
++
++    /* CLIDR_EL1: L1 split I/D, unified L2, no LoUIS/LoC/LoUU/ICB. */
++    SET_IDREG(isar, CLIDR, 0x00000023);
++    /* CTR_EL0: 64-byte lines, PIPT, IDC=1, DIC=0. */
++    cpu->ctr = 0x9444c004;
++    /* Stela does not pin DCZID_EL0.BS; use the 64-byte line size. */
++    set_dczid_bs(cpu, 4);
++
++    SET_IDREG(isar, ID_AA64PFR0, APPLE_M_PFR0);
++    SET_IDREG(isar, ID_AA64PFR1, info->pfr1);
++    SET_IDREG(isar, ID_AA64ISAR0, APPLE_M_ISAR0);
++    SET_IDREG(isar, ID_AA64ISAR1, info->isar1);
++    SET_IDREG(isar, ID_AA64ISAR2, info->isar2);
++    SET_IDREG(isar, ID_AA64MMFR0, info->mmfr0);
++    SET_IDREG(isar, ID_AA64MMFR1, info->mmfr1);
++    SET_IDREG(isar, ID_AA64MMFR2, APPLE_M_MMFR2);
++    SET_IDREG(isar, ID_AA64MMFR4, APPLE_M_MMFR4);
++    SET_IDREG(isar, ID_AA64DFR0, APPLE_M_DFR0);
++    SET_IDREG(isar, ID_AA64ZFR0, info->zfr0);
++    SET_IDREG(isar, ID_AA64SMFR0, info->smfr0);
++    /* AArch64-only core: the AArch32 ID registers stay zero. */
++
++    /* CCSIDR_EL1 (legacy format, no CCIDX): Stela cache geometry. */
++    if (info->pcore) {
++        /* P core: 128 KiB 8-way L1D, 192 KiB 6-way L1I, 16 MiB 16-way L2 */
++        cpu->ccsidr[0] = make_ccsidr(CCSIDR_FORMAT_LEGACY, 8, 128, 128 * KiB, 0);
++        cpu->ccsidr[1] = make_ccsidr(CCSIDR_FORMAT_LEGACY, 6, 128, 192 * KiB, 0);
++        cpu->ccsidr[2] = make_ccsidr(CCSIDR_FORMAT_LEGACY, 16, 128, 16 * MiB, 0);
++    } else {
++        /* E core: 64 KiB 8-way L1D, 128 KiB 8-way L1I, 4 MiB 16-way L2 */
++        cpu->ccsidr[0] = make_ccsidr(CCSIDR_FORMAT_LEGACY, 8, 128, 64 * KiB, 0);
++        cpu->ccsidr[1] = make_ccsidr(CCSIDR_FORMAT_LEGACY, 8, 128, 128 * KiB, 0);
++        cpu->ccsidr[2] = make_ccsidr(CCSIDR_FORMAT_LEGACY, 16, 128, 4 * MiB, 0);
++    }
++
++    cpu->reset_sctlr = 0x30c50838;
++
++    /* GICv3 is not what Apple silicon uses, but TCG guests need one. */
++    cpu->gic_num_lrs = 4;
++    cpu->gic_vpribits = 5;
++    cpu->gic_vprebits = 5;
++    cpu->gic_pribits = 5;
++
++    aarch64_add_pauth_properties(obj);
++    /* Emit Apple's layout: APA=features, GPA=1, API=0, GPI=0. */
++    cpu->prop_pauth_qarma5 = true;
++
++    if (info->has_sme) {
++        /*
++         * Apple M4's streaming vector length is 512 bits (VQ 4), not
++         * TCG's full 2048: capping it here keeps the ZA state honest and
++         * lets macOS 14+ size its per-thread SME zone from the real value.
++         */
++        cpu->sme_vq.supported = 1 << (4 - 1);
++        aarch64_add_sme_properties(obj);
++    }
++}
++
++#define APPLE_M_CPU_INITFN(fn, info)    \
++    static void fn(Object *obj)         \
++    {                                   \
++        apple_m_initfn(obj, &(info));   \
++    }
++
++APPLE_M_CPU_INITFN(aarch64_apple_m1_initfn, apple_m1_p_info)
++APPLE_M_CPU_INITFN(aarch64_apple_m1_e_initfn, apple_m1_e_info)
++APPLE_M_CPU_INITFN(aarch64_apple_m2_initfn, apple_m2_p_info)
++APPLE_M_CPU_INITFN(aarch64_apple_m2_e_initfn, apple_m2_e_info)
++APPLE_M_CPU_INITFN(aarch64_apple_m3_initfn, apple_m3_p_info)
++APPLE_M_CPU_INITFN(aarch64_apple_m3_e_initfn, apple_m3_e_info)
++APPLE_M_CPU_INITFN(aarch64_apple_m4_initfn, apple_m4_p_info)
++APPLE_M_CPU_INITFN(aarch64_apple_m4_e_initfn, apple_m4_e_info)
++
++/*
+  * -cpu max: a CPU with as many features enabled as our emulation supports.
+  * The version of '-cpu max' for qemu-system-arm is defined in cpu32.c;
+  * this only needs to handle 64 bits.
+@@ -1414,6 +1599,15 @@
+     { .name = "neoverse-n1",        .initfn = aarch64_neoverse_n1_initfn },
+     { .name = "neoverse-v1",        .initfn = aarch64_neoverse_v1_initfn },
+     { .name = "neoverse-n2",        .initfn = aarch64_neoverse_n2_initfn },
++    /* Apple silicon: default is the performance (P) core, -e is the E core. */
++    { .name = "apple-m1",           .initfn = aarch64_apple_m1_initfn },
++    { .name = "apple-m1-e",         .initfn = aarch64_apple_m1_e_initfn },
++    { .name = "apple-m2",           .initfn = aarch64_apple_m2_initfn },
++    { .name = "apple-m2-e",         .initfn = aarch64_apple_m2_e_initfn },
++    { .name = "apple-m3",           .initfn = aarch64_apple_m3_initfn },
++    { .name = "apple-m3-e",         .initfn = aarch64_apple_m3_e_initfn },
++    { .name = "apple-m4",           .initfn = aarch64_apple_m4_initfn },
++    { .name = "apple-m4-e",         .initfn = aarch64_apple_m4_e_initfn },
+ };
+ 
+ static void aarch64_cpu_register_types(void)
+--- a/hw/arm/virt.c
++++ b/hw/arm/virt.c
+@@ -3446,6 +3446,15 @@
+         g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("neoverse-n1")));
+         g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("neoverse-v1")));
+         g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("neoverse-n2")));
++        /* Apple silicon TCG models; see target/arm/tcg/cpu64.c. */
++        g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("apple-m1")));
++        g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("apple-m1-e")));
++        g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("apple-m2")));
++        g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("apple-m2-e")));
++        g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("apple-m3")));
++        g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("apple-m3-e")));
++        g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("apple-m4")));
++        g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("apple-m4-e")));
+     }
+     if (target_aarch64()) {
+         g_ptr_array_add(vct, g_strdup(ARM_CPU_TYPE_NAME("cortex-a53")));
