@@ -29,5 +29,5 @@ int main(void){
   static uint64_t A[4096], B[4096]; memset(A,1,sizeof A); a=now();
   for(int i=0;i<16384;i++){ memcpy(B,A,32768); __asm__ volatile("" ::: "memory"); B[0]++; }
   b=now(); printf("native memcpy %.3f s\n", b-a);
-  return (int)(d1&1);
+  return 0;
 }

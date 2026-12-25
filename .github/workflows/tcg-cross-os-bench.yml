@@ -107,7 +107,7 @@ jobs:
         with:
           msystem: UCRT64
           update: false
-          install: base-devel git patch tar xz curl mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-glib2 mingw-w64-ucrt-x86_64-pixman mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python3
+          install: base-devel git patch tar xz curl mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-glib2 mingw-w64-ucrt-x86_64-pixman mingw-w64-ucrt-x86_64-ninja python3
       - name: Fetch QEMU + 0001
         shell: msys2 {0}
         run: |
