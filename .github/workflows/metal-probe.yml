@@ -18,7 +18,6 @@ jobs:
             if (!d) { printf("NO_METAL_DEVICE\n"); return 1; }
             printf("METAL_DEVICE: %s\n", d.name.UTF8String);
             printf("unified=%d lowPower=%d maxThreadgroup=%lu\n", (int)d.hasUnifiedMemory, (int)d.isLowPower, (unsigned long)d.maxThreadsPerThreadgroup.width);
-            id<MTLDevice> all[8]; NSUInteger n = MTLCopyAllDevicesWithObserver ? 0 : 0;
             NSArray<id<MTLDevice>> *ds = MTLCopyAllDevices();
             printf("devices=%lu\n", (unsigned long)ds.count);
             for (id<MTLDevice> x in ds) printf("  - %s\n", x.name.UTF8String);
