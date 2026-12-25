@@ -1,0 +1,14 @@
+name: native-suite-linux
+on:
+  workflow_dispatch:
+jobs:
+  native:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Info
+        run: lscpu | grep -E "Model name|CPU\(s\)|Architecture"; uname -r
+      - name: Build and run same ARM64 machine code natively
+        run: |
+          gcc -nostdlib -static -DNATIVE -o suite_native.elf bench/suite.S
+          for i in 1 2 3 4 5; do echo "--- run $i"; ./suite_native.elf; done
