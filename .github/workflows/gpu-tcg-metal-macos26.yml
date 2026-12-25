@@ -1,0 +1,16 @@
+name: gpu-tcg-metal-macos26
+on: workflow_dispatch
+jobs:
+  bench:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host
+        run: sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.model hw.ncpu; xcrun -sdk macosx metal --version | head -1
+      - name: Build + run
+        run: |
+          clang -O3 -march=native -o cpu_bench gpu-tcg/cpu_bench.c
+          clang -O3 -march=native -fobjc-arc -framework Foundation -framework Metal -o metal_bench gpu-tcg/metal_bench.m
+          ./cpu_bench bench/suite_qemu.elf
+          ./metal_bench bench/suite_qemu.elf
