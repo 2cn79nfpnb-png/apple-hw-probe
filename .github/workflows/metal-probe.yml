@@ -1,0 +1,28 @@
+name: metal-probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: GPU + Metal info
+        run: |
+          system_profiler SPDisplaysDataType 2>&1 | head -40
+          echo "--- metal compiler ---"
+          xcrun -sdk macosx metal --version 2>&1 | head -3
+          cat > gpu.m <<'M'
+          #import <Foundation/Foundation.h>
+          #import <Metal/Metal.h>
+          int main(void) {
+            id<MTLDevice> d = MTLCreateSystemDefaultDevice();
+            if (!d) { printf("NO_METAL_DEVICE\n"); return 1; }
+            printf("METAL_DEVICE: %s\n", d.name.UTF8String);
+            printf("unified=%d lowPower=%d maxThreadgroup=%lu\n", (int)d.hasUnifiedMemory, (int)d.isLowPower, (unsigned long)d.maxThreadsPerThreadgroup.width);
+            id<MTLDevice> all[8]; NSUInteger n = MTLCopyAllDevicesWithObserver ? 0 : 0;
+            NSArray<id<MTLDevice>> *ds = MTLCopyAllDevices();
+            printf("devices=%lu\n", (unsigned long)ds.count);
+            for (id<MTLDevice> x in ds) printf("  - %s\n", x.name.UTF8String);
+            return 0;
+          }
+          M
+          clang -fobjc-arc -framework Foundation -framework Metal -o gpu gpu.m && ./gpu
