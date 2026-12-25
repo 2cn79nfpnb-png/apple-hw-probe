@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* GPU-assisted AArch64 pre-decoder prototype: shared descriptor + CPU reference.
  * Descriptor is 16 bytes; identical layout is produced by Metal/CUDA kernels. */
 #ifndef GPU_TCG_DECODE_REF_H

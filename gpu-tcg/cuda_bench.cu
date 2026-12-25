@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* RTX 5070 (CUDA) port of the AArch64 GPU pre-decoder benchmark.
  * Build: nvcc -O3 -arch=native -o cuda_bench cuda_bench.cu decode_ref.h
  * NOTE: authored for Windows/Linux CUDA hosts; not runnable on the CPU-only cloud host. */

@@ -41,3 +41,7 @@ clang -O3 -march=native -fobjc-arc -framework Foundation -framework Metal -o met
 # RTX 5070 (CUDA, 在 AUGUS 上)
 nvcc -O3 -arch=native -o cuda_bench gpu-tcg/cuda_bench.cu
 ```
+
+## 许可证
+
+本项目与 QEMU 保持一致，采用 **GNU General Public License v2（GPLv2，或更高版本，SPDX: `GPL-2.0-or-later`）**，全文见同目录 `COPYING`。各源文件头部已加 SPDX 标识。
