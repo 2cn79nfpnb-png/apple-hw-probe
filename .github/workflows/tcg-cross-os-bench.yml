@@ -1,0 +1,143 @@
+name: tcg-cross-os-bench
+on: workflow_dispatch
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deps
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build pkg-config libglib2.0-dev libpixman-1-dev python3-venv time
+      - name: Fetch QEMU + 0001
+        run: |
+          curl -fsSL https://download.qemu.org/qemu-11.0.0.tar.xz | tar xJ
+          cd qemu-11.0.0
+          git apply ../patches/0001-target-arm-tcg-add-Apple-M-series-CPU-models.patch
+          echo OK_0001
+      - name: Configure + build baseline
+        run: |
+          cd qemu-11.0.0
+          ./configure --target-list=aarch64-softmmu \
+            --disable-docs --disable-gtk --disable-sdl --disable-vnc --disable-curses \
+            --disable-tools --disable-guest-agent --disable-plugins --disable-bsd-user \
+            --disable-linux-user --disable-werror --disable-slirp --disable-libusb \
+            --disable-usb-redir --disable-smartcard --disable-spice --disable-spice-protocol \
+            --disable-libudev --disable-tpm --disable-opengl --disable-vhost-user \
+            --disable-vhost-net --disable-vhost-crypto --disable-linux-aio --disable-rbd \
+            --disable-glusterfs --disable-libssh --disable-numa --disable-dbus-display \
+            --disable-zstd --disable-lzo --disable-snappy --disable-bzip2 --disable-replication \
+            --disable-qed --disable-vdi --disable-vmdk --disable-vvfat --disable-vpc \
+            --disable-cloop --disable-dmg --disable-bochs --disable-crypto-afalg \
+            --disable-gcrypt --disable-gnutls --disable-nettle --disable-libnfs --disable-curl \
+            --disable-vde --disable-netmap --extra-cflags="-O3 -march=native" | tail -15
+          ninja -C build -j"$(nproc)" qemu-system-aarch64
+          cp build/qemu-system-aarch64 /tmp/qemu-base
+      - name: Baseline suite + verify
+        run: |
+          for i in 1 2 3; do /usr/bin/time -f "wall %e" /tmp/qemu-base -L qemu-11.0.0/pc-bios -machine virt -cpu apple-m4 -m 256M -kernel bench/suite_qemu.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep -E "alu_chain|alu_ilp|branch|neon|fp |memcpy|suite_done|wall "; done
+          /tmp/qemu-base -L qemu-11.0.0/pc-bios -machine virt -cpu apple-m4 -m 256M -kernel bench/verify.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep verify_checksum
+      - name: Apply 0003 and test limits 2/4/8
+        run: |
+          cd qemu-11.0.0
+          git apply ../patches/0003-tcg-optimize-bounded-global-forwarding.patch
+          for lim in 2 4 8; do
+            sed -i "s/^#define TCG_GLOBAL_MAX_PENDING [0-9]*/#define TCG_GLOBAL_MAX_PENDING $lim/" tcg/optimize.c
+            ninja -C build -j"$(nproc)" qemu-system-aarch64
+            cp build/qemu-system-aarch64 /tmp/qemu-lim$lim
+            echo "=== variant limit=$lim ==="
+            for i in 1 2 3; do /usr/bin/time -f "wall %e" /tmp/qemu-lim$lim -L pc-bios -machine virt -cpu apple-m4 -m 256M -kernel ../bench/suite_qemu.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep -E "alu_chain|alu_ilp|branch|neon|fp |memcpy|suite_done|wall "; done
+            /tmp/qemu-lim$lim -L pc-bios -machine virt -cpu apple-m4 -m 256M -kernel ../bench/verify.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep verify_checksum
+          done
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deps + native bench
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build pkg-config libglib2.0-dev libpixman-1-dev python3-venv time
+          uname -m; nproc; lscpu | grep -E "Model name|CPU\(s\):" | head -3 || true
+          gcc -O2 -march=native -o /tmp/native_bench bench/native_bench.c && for i in 1 2 3; do /tmp/native_bench; done
+      - name: Fetch QEMU + 0001
+        run: |
+          curl -fsSL https://download.qemu.org/qemu-11.0.0.tar.xz | tar xJ
+          cd qemu-11.0.0
+          git apply ../patches/0001-target-arm-tcg-add-Apple-M-series-CPU-models.patch
+          echo OK_0001
+      - name: Configure + build baseline
+        run: |
+          cd qemu-11.0.0
+          ./configure --target-list=aarch64-softmmu \
+            --disable-docs --disable-gtk --disable-sdl --disable-vnc --disable-curses \
+            --disable-tools --disable-guest-agent --disable-plugins --disable-bsd-user \
+            --disable-linux-user --disable-werror --disable-slirp --disable-libusb \
+            --disable-usb-redir --disable-smartcard --disable-spice --disable-spice-protocol \
+            --disable-libudev --disable-tpm --disable-opengl --disable-vhost-user \
+            --disable-vhost-net --disable-vhost-crypto --disable-linux-aio --disable-rbd \
+            --disable-glusterfs --disable-libssh --disable-numa --disable-dbus-display \
+            --disable-zstd --disable-lzo --disable-snappy --disable-bzip2 --disable-replication \
+            --disable-qed --disable-vdi --disable-vmdk --disable-vvfat --disable-vpc \
+            --disable-cloop --disable-dmg --disable-bochs --disable-crypto-afalg \
+            --disable-gcrypt --disable-gnutls --disable-nettle --disable-libnfs --disable-curl \
+            --disable-vde --disable-netmap --extra-cflags="-O3 -march=native" | tail -15
+          ninja -C build -j"$(nproc)" qemu-system-aarch64
+          cp build/qemu-system-aarch64 /tmp/qemu-base
+      - name: Baseline suite + verify
+        run: |
+          for i in 1 2 3; do /usr/bin/time -f "wall %e" /tmp/qemu-base -L qemu-11.0.0/pc-bios -machine virt -cpu apple-m4 -m 256M -kernel bench/suite_qemu.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep -E "alu_chain|alu_ilp|branch|neon|fp |memcpy|suite_done|wall "; done
+          /tmp/qemu-base -L qemu-11.0.0/pc-bios -machine virt -cpu apple-m4 -m 256M -kernel bench/verify.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep verify_checksum
+      - name: Apply 0003 and test limits 2/4/8
+        run: |
+          cd qemu-11.0.0
+          git apply ../patches/0003-tcg-optimize-bounded-global-forwarding.patch
+          for lim in 2 4 8; do
+            sed -i "s/^#define TCG_GLOBAL_MAX_PENDING [0-9]*/#define TCG_GLOBAL_MAX_PENDING $lim/" tcg/optimize.c
+            ninja -C build -j"$(nproc)" qemu-system-aarch64
+            cp build/qemu-system-aarch64 /tmp/qemu-lim$lim
+            echo "=== variant limit=$lim ==="
+            for i in 1 2 3; do /usr/bin/time -f "wall %e" /tmp/qemu-lim$lim -L pc-bios -machine virt -cpu apple-m4 -m 256M -kernel ../bench/suite_qemu.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep -E "alu_chain|alu_ilp|branch|neon|fp |memcpy|suite_done|wall "; done
+            /tmp/qemu-lim$lim -L pc-bios -machine virt -cpu apple-m4 -m 256M -kernel ../bench/verify.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep verify_checksum
+          done
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: base-devel git patch tar xz curl mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-glib2 mingw-w64-ucrt-x86_64-pixman mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python3
+      - name: Fetch QEMU + 0001
+        shell: msys2 {0}
+        run: |
+          curl -fsSL https://download.qemu.org/qemu-11.0.0.tar.xz -o qemu.tar.xz && tar xJf qemu.tar.xz
+          cd qemu-11.0.0
+          git apply ../patches/0001-target-arm-tcg-add-Apple-M-series-CPU-models.patch
+          echo OK_0001
+      - name: Configure + build baseline
+        shell: msys2 {0}
+        run: |
+          cd qemu-11.0.0
+          ./configure --target-list=aarch64-softmmu --disable-docs --disable-werror --disable-gtk --disable-sdl --disable-vnc --disable-curses --disable-slirp --disable-tools --disable-guest-agent --disable-plugins --disable-opengl --extra-cflags="-O3 -march=native" 2>&1 | tail -20
+          (ninja -C build -j"$(nproc)" qemu-system-aarch64.exe || ninja -C build -j"$(nproc)" qemu-system-aarch64)
+          cp build/qemu-system-aarch64.exe /tmp/qemu-base.exe
+          ls -la /tmp/qemu-base.exe
+      - name: Baseline suite + verify
+        shell: msys2 {0}
+        run: |
+          for i in 1 2 3; do /tmp/qemu-base.exe -L qemu-11.0.0/pc-bios -machine virt -cpu apple-m4 -m 256M -kernel bench/suite_qemu.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep -E "alu_chain|alu_ilp|branch|neon|fp |memcpy|suite_done"; done
+          /tmp/qemu-base.exe -L qemu-11.0.0/pc-bios -machine virt -cpu apple-m4 -m 256M -kernel bench/verify.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep verify_checksum
+      - name: Apply 0003 and test limits 4/8
+        shell: msys2 {0}
+        run: |
+          cd qemu-11.0.0
+          git apply ../patches/0003-tcg-optimize-bounded-global-forwarding.patch
+          for lim in 4 8; do
+            sed -i "s/^#define TCG_GLOBAL_MAX_PENDING [0-9]*/#define TCG_GLOBAL_MAX_PENDING $lim/" tcg/optimize.c
+            (ninja -C build -j"$(nproc)" qemu-system-aarch64.exe || ninja -C build -j"$(nproc)" qemu-system-aarch64)
+            cp build/qemu-system-aarch64.exe /tmp/qemu-lim$lim.exe
+            echo "=== variant limit=$lim ==="
+            for i in 1 2 3; do /tmp/qemu-lim$lim.exe -L pc-bios -machine virt -cpu apple-m4 -m 256M -kernel ../bench/suite_qemu.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep -E "alu_chain|alu_ilp|branch|neon|fp |memcpy|suite_done"; done
+            /tmp/qemu-lim$lim.exe -L pc-bios -machine virt -cpu apple-m4 -m 256M -kernel ../bench/verify.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep verify_checksum
+          done
