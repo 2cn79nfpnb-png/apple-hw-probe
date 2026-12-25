@@ -1,0 +1,68 @@
+name: macos15-probe
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe host + HVF
+        run: |
+          sw_vers
+          uname -a
+          sysctl -n machdep.cpu.brand_string hw.model hw.ncpu hw.memsize 2>/dev/null || true
+          echo "kern.hv_support=$(sysctl -n kern.hv_support 2>/dev/null || echo N/A)"
+          echo "sysctl hv:"; sysctl -a 2>/dev/null | grep -i -E "hv_|virtual" | head -20 || true
+          which brew ninja pkg-config clang; clang --version | head -2
+          brew list --versions glib pixman ninja pkg-config 2>/dev/null || true
+      - name: Native Apple Silicon benchmark (same kernels as suite.S)
+        run: |
+          cat > nb.c <<'C'
+          #include <stdio.h>
+          #include <stdint.h>
+          #include <time.h>
+          #include <string.h>
+          #include <arm_neon.h>
+          static double now(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return t.tv_sec + t.tv_nsec/1e9; }
+          static volatile uint64_t sink;
+          int main(void){
+            uint64_t t;
+            /* alu_chain 200M */
+            uint64_t x1=0,x2=0,x3=0,x4=0,n=200000000ULL;
+            __asm__ volatile("mrs %0, cntvct_el0" : "=r"(t));
+            for(uint64_t i=0;i<n;i++){ x1+=1; x2+=3; x3^=x1; x4+=x2; x1+=x3>>1; }
+            printf("alu_chain %.3f s (sink=%llu)\n", 0.0, (unsigned long long)(x1+x2+x3+x4));
+            /* measure with clock_gettime instead for portability */
+            double a=now();
+            for(uint64_t i=0;i<n;i++){ x1+=1; x2+=3; x3^=x1; x4+=x2; x1+=x3>>1; }
+            double b=now(); printf("alu_chain wall %.3f s\n", b-a);
+            /* alu_ilp 200M: 4 independent adds */
+            a=now();
+            for(uint64_t i=0;i<n;i++){ x1+=1; x2+=3; x3+=5; x4+=7; }
+            b=now(); printf("alu_ilp wall %.3f s\n", b-a);
+            /* branch 100M xorshift + data dependent */
+            uint64_t r=0x123456789abcdefULL; n=100000000ULL;
+            a=now();
+            for(uint64_t i=0;i<n;i++){ r^=r<<13; r^=r>>7; r^=r<<17; if(r&1) x1+=r; else x2^=r; }
+            b=now(); printf("branch wall %.3f s\n", b-a);
+            /* neon 100M vector mla */
+            n=100000000ULL;
+            uint32x4_t va=vdupq_n_u32(1), vb=vdupq_n_u32(3), vc=vdupq_n_u32(5), vd=vdupq_n_u32(7);
+            a=now();
+            for(uint64_t i=0;i<n;i++){ va=vmlaq_u32(va,vb,vc); vb=vaddq_u32(vb,vd); }
+            b=now(); uint32_t tmp[4]; vst1q_u32(tmp, va); printf("neon wall %.3f s sink=%u\n", b-a, tmp[0]);
+            /* fp: 5M x 4 dependent fadds */
+            n=5000000ULL; double d1=1.0,d2=2.0,d3=3.0,d4=4.0,d5=5.0,d6=6.0,d7=7.0,d8=8.0;
+            a=now();
+            for(uint64_t i=0;i<n;i++){ d1+=d5; d2+=d6; d3+=d7; d4+=d8; d5+=0.5; }
+            b=now(); printf("fp wall %.3f s sink=%f\n", b-a, d1+d2+d3+d4+d5+d6+d7+d8);
+            /* memcpy 512MB (32KB x 16384) */
+            static uint64_t A[4096], B[4096]; memset(A,1,sizeof A);
+            a=now();
+            for(int i=0;i<16384;i++){ memcpy(B,A,32768); __asm__ volatile("" ::: "memory"); B[0]++; }
+            b=now(); sink=B[0]; printf("memcpy wall %.3f s\n", b-a);
+            printf("checksum %llu\n", (unsigned long long)(x1^x2^x3^x4^r^tmp[0]));
+            return 0;
+          }
+          C
+          clang -O2 -o nb nb.c && for i in 1 2 3; do ./nb; done
