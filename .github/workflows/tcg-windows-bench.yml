@@ -32,11 +32,13 @@ jobs:
       - name: Baseline suite + verify
         shell: msys2 {0}
         run: |
+          set +o pipefail
           for i in 1 2 3; do /tmp/qemu-base.exe -L qemu-11.0.0/pc-bios -machine virt -cpu apple-m4 -m 256M -kernel bench/suite_qemu.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep -E "alu_chain|alu_ilp|branch|neon|fp |memcpy|suite_done"; done
           /tmp/qemu-base.exe -L qemu-11.0.0/pc-bios -machine virt -cpu apple-m4 -m 256M -kernel bench/verify.elf -display none -serial stdio -monitor none -no-reboot -semihosting-config enable=on,target=native 2>&1 | grep verify_checksum
       - name: Apply 0003 and test limits 4/8
         shell: msys2 {0}
         run: |
+          set +o pipefail
           cd qemu-11.0.0
           patch -p1 --batch < ../patches/0003-tcg-optimize-bounded-global-forwarding.patch
           for lim in 4 8; do
